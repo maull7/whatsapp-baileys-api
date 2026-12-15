@@ -1,170 +1,129 @@
-const mysql = require("mysql2/promise");
+const fs = require("fs");
+const path = require("path");
+const { DatabaseSync } = require("node:sqlite");
 const config = require("../../config");
 
 /**
- * Wrapper DB utama menggunakan MySQL (mysql2).
- * API: query(text, params) -> { rows, rowCount }, initDb() -> buat DB & tabel jika belum ada.
- * Placeholder $1, $2, ... dikonversi ke ? untuk mysql2.
+ * Database SQLite (node:sqlite bawaan Node >= 22.13, tanpa dependency tambahan).
+ * API: query(text, params) -> { rows, rowCount }, initDb() -> buat tabel jika belum ada.
+ * Placeholder $1, $2, ... dikonversi ke ?1, ?2, ...
  */
 
-const pool = mysql.createPool({
-  host: config.dbHost,
-  port: config.dbPort,
-  user: config.dbUser,
-  password: config.dbPassword,
-  database: config.dbName,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-});
+let database = null;
 
-function formatDbError(error) {
-  if (!error) return "Unknown database error";
-  if (error.code === "ECONNREFUSED") {
-    return `Tidak bisa terhubung ke MySQL di ${config.dbHost}:${config.dbPort}. Pastikan service MySQL sudah berjalan (misal: sudo systemctl start mysql).`;
-  }
-  if (error.code === "ER_ACCESS_DENIED_ERROR") {
-    return `Akses MySQL ditolak untuk user '${config.dbUser}'. Cek MYSQL_USER dan MYSQL_PASSWORD di file .env.`;
-  }
-  return error.message;
-}
-
-async function ensureDatabaseExists() {
-  const safeDbName = String(config.dbName).replace(/[^a-zA-Z0-9_]/g, "");
-  if (!safeDbName) {
-    throw new Error("Nama database (MYSQL_DB) tidak valid.");
-  }
-  const conn = await mysql.createConnection({
-    host: config.dbHost,
-    port: config.dbPort,
-    user: config.dbUser,
-    password: config.dbPassword,
-  });
-  try {
-    await conn.query(
-      `CREATE DATABASE IF NOT EXISTS \`${safeDbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-    );
-  } finally {
-    await conn.end();
-  }
+function getDb() {
+  if (database) return database;
+  fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+  database = new DatabaseSync(config.dbPath);
+  // WAL: baca & tulis tidak saling blok; busy_timeout: tunggu kalau file sedang dikunci script lain.
+  database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;");
+  return database;
 }
 
 function mapPlaceholders(text) {
-  return String(text || "").replace(/\$\d+/g, "?");
+  return String(text || "").replace(/\$(\d+)/g, "?$1");
+}
+
+function normalizeParam(value) {
+  if (value === undefined) return null;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  return value;
+}
+
+/** Query yang mengembalikan baris: SELECT/WITH/PRAGMA, atau apa pun yang memakai RETURNING. */
+function returnsRows(sql) {
+  return /^\s*(select|with|pragma)\b/i.test(sql) || /\breturning\b/i.test(sql);
 }
 
 async function query(text, params) {
-  const start = Date.now();
   const sql = mapPlaceholders(text);
   try {
-    const [rows] = await pool.query(sql, params || []);
-    const duration = Date.now() - start;
-    if (duration > 1000) {
-      console.warn("Slow query (MySQL):", { sql, duration, rows: rows.length });
+    const stmt = getDb().prepare(sql);
+    const args = (params || []).map(normalizeParam);
+    if (returnsRows(sql)) {
+      const rows = stmt.all(...args);
+      return { rows, rowCount: rows.length };
     }
-    return { rows, rowCount: rows.length };
+    const info = stmt.run(...args);
+    return { rows: [], rowCount: Number(info.changes) };
   } catch (error) {
-    console.error("Database query error (MySQL):", { sql, error: error.message });
+    console.error("Database query error (SQLite):", { sql, error: error.message });
     throw error;
   }
 }
 
-async function getClient() {
-  return pool;
+async function initDb() {
+  getDb().exec(`
+    CREATE TABLE IF NOT EXISTS api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      api_key TEXT NOT NULL UNIQUE,
+      tenant_id TEXT NOT NULL UNIQUE,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS whitelist (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL,
+      phone_number TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (tenant_id, phone_number)
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_limits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL,
+      phone_number TEXT NOT NULL,
+      date TEXT NOT NULL,
+      count INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (tenant_id, phone_number, date)
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_creds (
+      tenant_id TEXT PRIMARY KEY,
+      data TEXT,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL,
+      \`key\` TEXT NOT NULL,
+      value TEXT,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (tenant_id, \`key\`)
+    );
+
+    CREATE TABLE IF NOT EXISTS incoming_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tenant_id TEXT NOT NULL,
+      from_number TEXT NOT NULL,
+      sender_jid TEXT NOT NULL,
+      chat_jid TEXT NOT NULL,
+      push_name TEXT NULL,
+      type TEXT NULL,
+      text TEXT NULL,
+      ts_ms INTEGER NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_auth_keys_tenant ON auth_keys(tenant_id);
+    CREATE INDEX IF NOT EXISTS idx_whitelist_tenant ON whitelist(tenant_id);
+  `);
 }
 
-async function initDb() {
+function close() {
+  if (!database) return;
   try {
-    await ensureDatabaseExists();
-
-    await query(
-      `
-      CREATE TABLE IF NOT EXISTS api_keys (
-        id BIGINT AUTO_INCREMENT PRIMARY KEY,
-        api_key VARCHAR(255) NOT NULL UNIQUE,
-        tenant_id VARCHAR(100) NOT NULL UNIQUE,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `
-    );
-
-    await query(
-      `
-      CREATE TABLE IF NOT EXISTS whitelist (
-        id BIGINT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id VARCHAR(100) NOT NULL,
-        phone_number VARCHAR(50) NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_whitelist (tenant_id, phone_number)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `
-    );
-
-    await query(
-      `
-      CREATE TABLE IF NOT EXISTS daily_limits (
-        id BIGINT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id VARCHAR(100) NOT NULL,
-        phone_number VARCHAR(50) NOT NULL,
-        date DATE NOT NULL,
-        count INT DEFAULT 0,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_daily_limits (tenant_id, phone_number, date)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `
-    );
-
-    await query(
-      `
-      CREATE TABLE IF NOT EXISTS auth_creds (
-        tenant_id VARCHAR(100) PRIMARY KEY,
-        data TEXT,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `
-    );
-
-    await query(
-      `
-      CREATE TABLE IF NOT EXISTS auth_keys (
-        id BIGINT AUTO_INCREMENT PRIMARY KEY,
-        tenant_id VARCHAR(100) NOT NULL,
-        \`key\` VARCHAR(255) NOT NULL,
-        value TEXT,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_auth_keys (tenant_id, \`key\`)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-      `
-    );
-
-    const indexStatements = [
-      "CREATE INDEX idx_auth_keys_tenant ON auth_keys(tenant_id)",
-      "CREATE INDEX idx_api_keys_key ON api_keys(api_key)",
-      "CREATE INDEX idx_api_keys_tenant ON api_keys(tenant_id)",
-      "CREATE INDEX idx_whitelist_tenant ON whitelist(tenant_id)",
-      "CREATE INDEX idx_whitelist_phone ON whitelist(tenant_id, phone_number)",
-      "CREATE INDEX idx_daily_limits_lookup ON daily_limits(tenant_id, phone_number, date)",
-    ];
-    for (const sql of indexStatements) {
-      try {
-        await pool.query(sql);
-      } catch (err) {
-        // 1061 = ER_DUP_KEYNAME (index sudah ada) -> aman diabaikan
-        if (err && err.errno !== 1061) {
-          console.error("Gagal buat index MySQL:", sql, "-", err.message);
-        }
-      }
-    }
-  } catch (error) {
-    throw new Error(formatDbError(error));
-  }
+    database.close();
+  } catch (_) {}
+  database = null;
 }
 
 module.exports = {
   query,
-  getClient,
   initDb,
-  pool,
+  close,
 };

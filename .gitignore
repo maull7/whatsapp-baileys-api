@@ -2,3 +2,6 @@ node_modules/
 auth_info/
 .env
 *.log
+data/*.sqlite
+data/*.sqlite-wal
+data/*.sqlite-shm

@@ -1,7 +1,7 @@
 /**
  * Setup awal project:
  * 1. Membuat file .env dari .env.example jika belum ada
- * 2. Membuat database & tabel MySQL secara otomatis
+ * 2. Membuat file database SQLite & tabel secara otomatis
  *
  * Jalankan: npm run setup
  */
@@ -24,16 +24,16 @@ const db = require("../src/db");
 
 async function main() {
   try {
-    console.log(`[2/2] Menghubungkan ke MySQL (${config.dbHost}:${config.dbPort}/${config.dbName})...`);
+    console.log(`[2/2] Menyiapkan database SQLite (${config.dbPath})...`);
     await db.initDb();
-    console.log("      Database & tabel MySQL siap.");
+    console.log("      Database & tabel SQLite siap.");
     console.log("");
     console.log("Setup selesai! Langkah berikutnya:");
     console.log("  1. Jalankan server : npm start");
     console.log(`  2. Scan QR di      : ${config.baseUrl}/api/qr/page`);
     console.log(`  3. Cek status      : curl ${config.baseUrl}/api/status`);
 
-    await db.pool.end();
+    db.close();
     process.exit(0);
   } catch (err) {
     console.error("\nSetup gagal:", err.message);

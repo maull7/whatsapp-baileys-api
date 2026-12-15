@@ -12,8 +12,6 @@
     "migrate-keys-to-db": "node scripts/migrate-keys-to-db.js",
     "migrate-whitelist-to-db": "node scripts/migrate-whitelist-to-db.js",
     "migrate-auth-to-db": "node scripts/migrate-auth-to-db.js",
-    "migrate-mysql-incoming": "node scripts/migrate-mysql-incoming-messages.js",
-    "migrate-core-to-mysql": "node scripts/migrate-core-tables-to-mysql.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [

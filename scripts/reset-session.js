@@ -1,5 +1,5 @@
 /**
- * Hapus semua sesi WhatsApp (auth_creds & auth_keys) di database MySQL
+ * Hapus semua sesi WhatsApp (auth_creds & auth_keys) di database SQLite
  * supaya saat server dijalankan, semua tenant langsung meminta scan QR baru.
  *
  * Jalankan: npm run reset-session
@@ -13,7 +13,7 @@ async function main() {
     await db.query("DELETE FROM auth_creds");
     console.log("Semua sesi WhatsApp (auth_creds & auth_keys) berhasil dihapus.");
     console.log("Jalankan server (npm start) lalu buka /api/qr/page untuk scan QR baru.");
-    await db.pool.end();
+    db.close();
     process.exit(0);
   } catch (err) {
     console.error("Gagal menghapus sesi:", err.message);

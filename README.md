@@ -14,14 +14,14 @@ Backend WhatsApp memakai [@whiskeysockets/baileys](https://github.com/WhiskeySoc
    ```bash
    npm install
    ```
-2. **Siapkan environment & database MySQL:**
-   Pastikan service **MySQL** sudah berjalan, lalu jalankan:
+2. **Siapkan environment & database SQLite:**
+   Butuh **Node.js >= 22.13** (pakai `node:sqlite` bawaan, tanpa server database). Jalankan:
    ```bash
    npm run setup
    ```
    Perintah ini akan otomatis:
    - Membuat file `.env` dari `.env.example` (jika belum ada)
-   - Membuat database (`MYSQL_DB`) dan seluruh tabel yang dibutuhkan
+   - Membuat file database (`SQLITE_PATH`, default `data/whatsapp.sqlite`) dan seluruh tabel
 3. **Jalankan server:**
    ```bash
    npm start
@@ -29,7 +29,7 @@ Backend WhatsApp memakai [@whiskeysockets/baileys](https://github.com/WhiskeySoc
    (atau `npm run dev` untuk development dengan `nodemon`).
 4. **Cek health server:** `GET /health` -> `{ "status": true, "database": "connected" }`.
 
-> **Catatan:** Jika konfigurasi MySQL di `.env` berbeda (host, port, user, password), sesuaikan `.env` terlebih dahulu lalu jalankan `npm run setup` ulang.
+> **Catatan:** `npm install` di npm 12 perlu `--allow-git=all`, karena Baileys mengambil `libsignal` dari GitHub.
 
 ## Struktur Database
 
@@ -39,11 +39,11 @@ Backend WhatsApp memakai [@whiskeysockets/baileys](https://github.com/WhiskeySoc
 
 ## Auth state (login WhatsApp) — disimpan di database
 
-**Auth state** (kredensial + key session setelah scan QR) disimpan di **MySQL**, bukan folder `auth_info`.
+**Auth state** (kredensial + key session setelah scan QR) disimpan di **SQLite** (`data/whatsapp.sqlite`), bukan folder `auth_info`.
 
 - **Tabel:** `auth_creds` (satu baris per tenant) dan `auth_keys` (banyak baris per tenant untuk pre-key, session, dll). Lihat `docs/DATABASE.md`.
 - **Fungsi:** Setelah scan QR sekali, kredensial disimpan di DB. Saat server restart atau reconnect, **tidak perlu scan QR lagi**.
-- **Backup:** Cukup backup database; tidak perlu backup folder `auth_info`.
+- **Backup:** Cukup backup file `data/whatsapp.sqlite`; tidak perlu backup folder `auth_info`.
 - **Migrasi dari folder lama:** Kalau sebelumnya pakai `auth_info/`, jalankan `npm run migrate-auth-to-db` untuk pindahkan ke database (tanpa perlu scan QR ulang).
 
 ## Menjalankan
@@ -80,13 +80,9 @@ Server default: `http://localhost:3000`
 
 | Variabel | Default | Keterangan |
 |----------|---------|------------|
-| `PORT` | `3000` | Port server |
-| `BASE_URL` | `http://localhost:3000` | URL dasar (untuk `qrUrl` & log) |
-| `MYSQL_HOST` | `localhost` | Host MySQL |
-| `MYSQL_PORT` | `3306` | Port MySQL |
-| `MYSQL_DB` | `whatsapp_baileys_blast` | Nama database MySQL (dibuat otomatis) |
-| `MYSQL_USER` | `root` | User MySQL |
-| `MYSQL_PASSWORD` | *(kosong)* | Password MySQL |
+| `PORT` | `3000` | Port server (investastar memakai `6010`) |
+| `BASE_URL` | `http://localhost:3000` | URL dasar (untuk `qrUrl` & log). Buka halaman QR dengan host yang sama persis. |
+| `SQLITE_PATH` | `data/whatsapp.sqlite` | File database SQLite (dibuat otomatis) |
 | `DELAY_NOT_IN_CONTACTS_MS` | `2000` | Delay (ms) ke nomor di luar kontak |
 | `LIMIT_IN_CONTACTS_PER_DAY` | `5` | Batas harian ke nomor di kontak HP |
 | `LIMIT_NOT_IN_CONTACTS_PER_DAY` | `3` | Batas harian ke nomor di luar kontak |
@@ -124,7 +120,7 @@ Server default: `http://localhost:3000`
 
 ## Scalable & Production Ready
 
-- **Database:** API keys di MySQL, bisa scale horizontal.
+- **Database:** SQLite (WAL mode), satu file, cukup untuk satu instance.
 - **Multi-tenant:** Satu instance bisa handle banyak pelanggan (tiap pelanggan = satu key = satu WhatsApp).
 - **Kontak & Groups:** Endpoint `/api/contacts` ambil kontak tersimpan di HP, `/api/groups` ambil daftar grup.
 - **Error handling:** Semua endpoint ada try-catch, error dicatat di console.

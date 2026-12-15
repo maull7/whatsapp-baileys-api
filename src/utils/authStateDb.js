@@ -1,5 +1,5 @@
 /**
- * Auth state Baileys disimpan di MySQL (gantikan useMultiFileAuthState).
+ * Auth state Baileys disimpan di SQLite (gantikan useMultiFileAuthState).
  * Format sama dengan useMultiFileAuthState: state.creds, state.keys.get/set, saveCreds.
  */
 const db = require("../db");
@@ -39,11 +39,10 @@ async function useDatabaseAuthState(tenantId) {
     const key = fixKeyName(file);
     const value = JSON.stringify(data, BufferJSON.replacer);
     try {
-      // MySQL upsert
       await db.query(
         `INSERT INTO auth_keys (tenant_id, \`key\`, value, updated_at)
          VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
-         ON DUPLICATE KEY UPDATE value = VALUES(value), updated_at = CURRENT_TIMESTAMP`,
+         ON CONFLICT (tenant_id, \`key\`) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
         [tid, key, value]
       );
     } catch (e) {
@@ -110,11 +109,10 @@ async function useDatabaseAuthState(tenantId) {
     saveCreds: async () => {
       try {
         const value = JSON.stringify(creds, BufferJSON.replacer);
-        // MySQL upsert
         await db.query(
           `INSERT INTO auth_creds (tenant_id, data, updated_at)
            VALUES ($1, $2, CURRENT_TIMESTAMP)
-           ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = CURRENT_TIMESTAMP`,
+           ON CONFLICT (tenant_id) DO UPDATE SET data = excluded.data, updated_at = CURRENT_TIMESTAMP`,
           [tid, value]
         );
       } catch (e) {

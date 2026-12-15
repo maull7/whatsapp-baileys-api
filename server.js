@@ -90,11 +90,10 @@ db.initDb()
 
 function shutdown(signal) {
   console.log(`\nMenerima ${signal}, menutup server...`);
-  const closePool = () =>
-    db.pool
-      .end()
-      .catch(() => {})
-      .finally(() => process.exit(0));
+  const closePool = () => {
+    db.close();
+    process.exit(0);
+  };
 
   if (server) {
     server.close(closePool);

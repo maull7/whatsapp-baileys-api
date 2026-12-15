@@ -1,4 +1,5 @@
 require("dotenv").config();
+const path = require("path");
 
 module.exports = {
   port: Number(process.env.PORT) || 3000,
@@ -10,10 +11,6 @@ module.exports = {
   limitInContactsPerDay: Number(process.env.LIMIT_IN_CONTACTS_PER_DAY) || 5,
   limitNotInContactsPerDay: Number(process.env.LIMIT_NOT_IN_CONTACTS_PER_DAY) || 3,
 
-  // Database MySQL
-  dbHost: process.env.MYSQL_HOST || "localhost",
-  dbPort: Number(process.env.MYSQL_PORT) || 3306,
-  dbName: process.env.MYSQL_DB || "whatsapp_baileys_blast",
-  dbUser: process.env.MYSQL_USER || "root",
-  dbPassword: process.env.MYSQL_PASSWORD || "",
+  // Database SQLite (path relatif dihitung dari root project)
+  dbPath: path.resolve(__dirname, "..", process.env.SQLITE_PATH || "data/whatsapp.sqlite"),
 };

@@ -70,11 +70,11 @@ async function incrementCounter(jid, tenantId = "default") {
   const today = getTodayKey();
 
   try {
-    // Buat record jika belum ada (MySQL upsert)
+    // Buat record jika belum ada
     await db.query(
       `INSERT INTO daily_limits (tenant_id, phone_number, date, count)
        VALUES ($1, $2, $3, 0)
-       ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP`,
+       ON CONFLICT (tenant_id, phone_number, date) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
       [tid, num, today]
     );
 
@@ -99,12 +99,12 @@ async function checkAndIncrement(jid, tenantId = "default") {
   const limit = await getLimitForJid(jid, tenantId);
 
   try {
-    // Cek atau buat record hari ini (MySQL upsert)
+    // Cek atau buat record hari ini
     // Pastikan record ada
     await db.query(
       `INSERT INTO daily_limits (tenant_id, phone_number, date, count)
        VALUES ($1, $2, $3, 0)
-       ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP`,
+       ON CONFLICT (tenant_id, phone_number, date) DO UPDATE SET updated_at = CURRENT_TIMESTAMP`,
       [tid, num, today]
     );
 
