@@ -2,33 +2,34 @@
 
 Backend WhatsApp memakai [@whiskeysockets/baileys](https://github.com/WhiskeySockets/Baileys). Fitur: kirim teks, gambar, dokumen, audio, video; QR bisa diakses via URL.
 
-## Otorisasi: API Key per pelanggan (multi-tenant)
+## Akses API (Tanpa API Key)
 
-- Semua endpoint di bawah **`/api`** wajib **API Key**.
-- Satu **API key** = satu pelanggan (tenant) = **satu koneksi WhatsApp** (satu QR, satu nomor).
-- Key disimpan di **database MySQL**. Tambah key baru: **`npm run add-key -- <tenant_id>`** (contoh: `npm run add-key -- pelanggan_a`).
-- Request wajib header: **`X-API-Key: <key>`** atau **`Authorization: Bearer <key>`**.
-- Contoh: `curl -H "X-API-Key: sk_xxx..." http://localhost:3000/api/status`
-- Whitelist & kuota harian dipisah per tenant.
+- Semua endpoint di bawah **`/api`** dapat langsung diakses **tanpa API Key** (default menggunakan tenant `default`).
+- Jika ingin menjalankan beberapa nomor WhatsApp sekaligus dalam satu server, Anda bisa mengirim header opsional **`X-Tenant-ID: <nama_tenant>`** atau query `?tenant_id=<nama_tenant>`.
+- Contoh: `curl http://localhost:3000/api/status`
 
-## Setup Database (PostgreSQL)
+## Setup Cepat (Quick Start)
 
-1. Buat database PostgreSQL: `CREATE DATABASE whatsapp_backend;`
-2. Set environment variables (atau edit `config/index.js`):
+1. **Install dependencies:**
    ```bash
-   DB_HOST=localhost
-   DB_PORT=5432
-   DB_NAME=whatsapp_backend
-   DB_USER=postgres
-   DB_PASSWORD=your_password
+   npm install
    ```
-3. Migrasi data dari file (jika ada):
+2. **Siapkan environment & database MySQL:**
+   Pastikan service **MySQL** sudah berjalan, lalu jalankan:
    ```bash
-   npm run migrate-keys-to-db       # Migrasi API keys
-   npm run migrate-whitelist-to-db  # Migrasi whitelist
-   npm run migrate-auth-to-db      # Migrasi auth_info folder -> database
+   npm run setup
    ```
-4. Server akan auto-init table saat start.
+   Perintah ini akan otomatis:
+   - Membuat file `.env` dari `.env.example` (jika belum ada)
+   - Membuat database (`MYSQL_DB`) dan seluruh tabel yang dibutuhkan
+3. **Jalankan server:**
+   ```bash
+   npm start
+   ```
+   (atau `npm run dev` untuk development dengan `nodemon`).
+4. **Cek health server:** `GET /health` -> `{ "status": true, "database": "connected" }`.
+
+> **Catatan:** Jika konfigurasi MySQL di `.env` berbeda (host, port, user, password), sesuaikan `.env` terlebih dahulu lalu jalankan `npm run setup` ulang.
 
 ## Struktur Database
 
@@ -54,62 +55,41 @@ npm start
 
 Server default: `http://localhost:3000`
 
-## Cara user ambil QR untuk masuk WhatsApp
+## Cara scan QR untuk masuk WhatsApp
 
-Satu pelanggan = satu API key = satu nomor WhatsApp. Untuk masuk (link device), pelanggan harus scan QR sekali.
-
-### Langkah untuk pelanggan
-
-1. **Dapat API key** dari admin (admin jalankan `npm run add-key -- nama_pelanggan`, lalu berikan key ke pelanggan).
-2. **Buka halaman QR di browser** (ganti `API_KEY` dan host/domain jika bukan localhost):
+1. **Jalankan server** (`npm start`).
+2. **Buka halaman QR di browser**:
    ```
-   https://domain-kamu.com/api/qr/page?api_key=API_KEY
+   http://localhost:3000/api/qr/page
    ```
-   Contoh:
-   ```
-   https://api.example.com/api/qr/page?api_key=sk_abc123...
-   ```
-   Atau lokal: `http://localhost:3000/api/qr/page?api_key=sk_abc123...`
+   (Atau ganti `localhost:3000` dengan domain/IP server Anda.)
 3. **Scan QR** dengan HP: buka WhatsApp → Pengaturan → Linked devices → Link a device → scan QR yang muncul di halaman.
 4. **Selesai.** Setelah berhasil, halaman bisa ditutup. Koneksi tersimpan di database; next time tidak perlu scan lagi (kecuali logout atau ganti HP).
 
 ### Opsi lain (tanpa halaman HTML)
 
-- **Cek status dulu:** `GET /api/status` dengan header `X-API-Key: API_KEY`. Respons berisi `qrImageUrl` (untuk ambil gambar QR) dan `connected` (true/false).
-- **Ambil gambar QR saja:** `GET /api/qr/image` dengan header `X-API-Key: API_KEY` atau `?api_key=API_KEY`. Mengembalikan gambar PNG; bisa ditampilkan di aplikasi sendiri.
-
-### Ringkas
-
-| Yang dibutuhkan pelanggan | Keterangan |
-|---------------------------|------------|
-| API key | Dari admin (satu key per nomor WA) |
-| URL halaman QR | `BASE_URL/api/qr/page?api_key=API_KEY` |
-| WhatsApp di HP | Untuk scan QR (Linked devices) |
-
-## QR & Status (teknis)
-
-- **GET** `/api/status` — Cek koneksi; respons berisi `qrImageUrl` dan `connected`.
-- **GET** `/api/qr/page?api_key=...` — Halaman HTML + QR yang auto-refresh.
-- **GET** `/api/qr/image` — Gambar QR (PNG); wajib bawa API key (header atau query).
-- Setelah `connected: true`, semua endpoint kirim pesan bisa dipakai.
+- **Cek status dulu:** `GET /api/status`. Respons berisi `qrImageUrl` dan `connected` (`true`/`false`).
+- **Ambil gambar QR saja:** `GET /api/qr/image`. Mengembalikan gambar PNG; bisa ditampilkan di aplikasi sendiri.
 
 ## Dokumentasi API (Postman)
 
 - **Import:** Postman → Import → File → pilih `docs/openapi.yaml`.
 - Semua endpoint didokumentasikan di OpenAPI 3.0.
 
-## Environment (opsional)
+## Environment (.env)
 
-| Variabel   | Default           | Keterangan                    |
-|-----------|-------------------|--------------------------------|
-| `PORT`    | 3000              | Port server                    |
-| `AUTH_PATH` | auth_info       | Folder penyimpanan login WhatsApp |
-| `BASE_URL` | http://localhost:3000 | URL dasar (untuk qrUrl) |
-| `DB_HOST` | localhost | PostgreSQL host |
-| `DB_PORT` | 5432 | PostgreSQL port |
-| `DB_NAME` | whatsapp_backend | Nama database |
-| `DB_USER` | postgres | User database |
-| `DB_PASSWORD` | postgres | Password database |
+| Variabel | Default | Keterangan |
+|----------|---------|------------|
+| `PORT` | `3000` | Port server |
+| `BASE_URL` | `http://localhost:3000` | URL dasar (untuk `qrUrl` & log) |
+| `MYSQL_HOST` | `localhost` | Host MySQL |
+| `MYSQL_PORT` | `3306` | Port MySQL |
+| `MYSQL_DB` | `whatsapp_baileys_blast` | Nama database MySQL (dibuat otomatis) |
+| `MYSQL_USER` | `root` | User MySQL |
+| `MYSQL_PASSWORD` | *(kosong)* | Password MySQL |
+| `DELAY_NOT_IN_CONTACTS_MS` | `2000` | Delay (ms) ke nomor di luar kontak |
+| `LIMIT_IN_CONTACTS_PER_DAY` | `5` | Batas harian ke nomor di kontak HP |
+| `LIMIT_NOT_IN_CONTACTS_PER_DAY` | `3` | Batas harian ke nomor di luar kontak |
 
 ## Endpoint Ringkas
 

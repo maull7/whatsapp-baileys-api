@@ -1,14 +1,15 @@
-require('dotenv').config();
+require("dotenv").config();
 
 module.exports = {
-  port: process.env.PORT || 3000,
-  authPath: process.env.AUTH_PATH || "auth_info",
-  baseUrl: process.env.BASE_URL || "http://localhost:3000",
+  port: Number(process.env.PORT) || 3000,
+  baseUrl: (process.env.BASE_URL || "http://localhost:3000").replace(/\/+$/, ""),
+
   // Anti-block: delay (ms) sebelum kirim ke nomor yang TIDAK di kontak HP
   delayNotInContactsMs: Number(process.env.DELAY_NOT_IN_CONTACTS_MS) || 2000,
   // Batas harian: ada di kontak HP = 5, tidak ada = 3
   limitInContactsPerDay: Number(process.env.LIMIT_IN_CONTACTS_PER_DAY) || 5,
   limitNotInContactsPerDay: Number(process.env.LIMIT_NOT_IN_CONTACTS_PER_DAY) || 3,
+
   // Database MySQL
   dbHost: process.env.MYSQL_HOST || "localhost",
   dbPort: Number(process.env.MYSQL_PORT) || 3306,

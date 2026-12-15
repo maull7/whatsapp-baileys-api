@@ -1,10 +1,9 @@
-require("dotenv").config();
-
 const express = require("express");
 const path = require("path");
+const multer = require("multer");
 const config = require("./config");
 const db = require("./src/db");
-const apiKeyAuth = require("./src/middleware/apiKeyAuth");
+const tenantContext = require("./src/middleware/tenantContext");
 const routes = require("./src/routes");
 
 const app = express();
@@ -13,14 +12,23 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use("/docs", express.static(path.join(__dirname, "docs")));
 
-// Semua /api butuh API Key (X-API-Key atau Authorization: Bearer <key>)
-app.use("/api", apiKeyAuth, routes);
+// Health check (tanpa API key, untuk monitoring / load balancer)
+app.get("/health", async (req, res) => {
+  try {
+    await db.query("SELECT 1");
+    res.json({ status: true, message: "OK", database: "connected" });
+  } catch (err) {
+    res.status(503).json({ status: false, message: "Database tidak terhubung", database: "disconnected" });
+  }
+});
 
+// Info API root
 app.get("/", (req, res) => {
   res.json({
     name: "WhatsApp Baileys API",
     docs: `${config.baseUrl}/docs/openapi.yaml`,
-    info: "Multi-tenant: tiap pelanggan punya API key (database). Satu key = satu tenant = satu WhatsApp. Request /api wajib header: X-API-Key atau Authorization: Bearer <key>. Tambah key: npm run add-key -- <tenant_id>",
+    health: `${config.baseUrl}/health`,
+    info: "Siap pakai tanpa API key (default tenant: 'default'). Opsional: kirim header X-Tenant-ID jika ingin multi-akun WhatsApp.",
     endpoints: {
       status: "GET /api/status",
       qr: "GET /api/qr",
@@ -42,15 +50,58 @@ app.get("/", (req, res) => {
   });
 });
 
-// Init DB lalu start server
+// Semua /api langsung bisa diakses tanpa API key (default tenant: "default")
+app.use("/api", tenantContext, routes);
+
+// 404 handler
+app.use((req, res) => {
+  res.status(404).json({ status: false, message: `Endpoint ${req.method} ${req.originalUrl} tidak ditemukan.` });
+});
+
+// Global error handler (termasuk error upload Multer & JSON parse)
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) {
+    const msg = err.code === "LIMIT_FILE_SIZE" ? "Ukuran file melebihi batas maksimal 50MB." : err.message;
+    return res.status(400).json({ status: false, message: msg });
+  }
+  if (err?.type === "entity.parse.failed") {
+    return res.status(400).json({ status: false, message: "Format JSON pada body request tidak valid." });
+  }
+  console.error("Unhandled error:", err);
+  res.status(500).json({ status: false, message: err.message || "Terjadi kesalahan pada server." });
+});
+
+let server;
+
 db.initDb()
   .then(() => {
-    app.listen(config.port, () => {
-      console.log(`Server: ${config.baseUrl}`);
-      console.log(`QR: ${config.baseUrl}/api/qr/page`);
+    server = app.listen(config.port, () => {
+      console.log("WhatsApp Baileys API berjalan:");
+      console.log(`  Server  : ${config.baseUrl}`);
+      console.log(`  Health  : ${config.baseUrl}/health`);
+      console.log(`  QR Page : ${config.baseUrl}/api/qr/page`);
+      console.log(`  Docs    : ${config.baseUrl}/docs/openapi.yaml`);
     });
   })
   .catch((error) => {
-    console.error("Failed to init database:", error.message);
+    console.error("Gagal inisialisasi database:", error.message);
     process.exit(1);
   });
+
+function shutdown(signal) {
+  console.log(`\nMenerima ${signal}, menutup server...`);
+  const closePool = () =>
+    db.pool
+      .end()
+      .catch(() => {})
+      .finally(() => process.exit(0));
+
+  if (server) {
+    server.close(closePool);
+  } else {
+    closePool();
+  }
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

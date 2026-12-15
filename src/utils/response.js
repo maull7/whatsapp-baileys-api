@@ -7,9 +7,15 @@ function error(res, message = "Error", code = 400) {
 }
 
 function toJid(number) {
-  const clean = number.replace(/\D/g, "");
-  const jid = clean.endsWith("@s.whatsapp.net") ? clean : clean + "@s.whatsapp.net";
-  return jid;
+  const raw = String(number || "").trim();
+  if (raw.includes("@")) return raw;
+  let clean = raw.replace(/\D/g, "");
+  if (clean.startsWith("0")) {
+    clean = "62" + clean.slice(1);
+  } else if (clean.startsWith("8")) {
+    clean = "62" + clean;
+  }
+  return clean + "@s.whatsapp.net";
 }
 
 module.exports = { success, error, toJid };

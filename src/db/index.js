@@ -1,25 +1,55 @@
-require('dotenv').config();
 const mysql = require("mysql2/promise");
+const config = require("../../config");
 
 /**
  * Wrapper DB utama menggunakan MySQL (mysql2).
- * API: query(text, params) -> { rows, rowCount }, initDb() -> buat tabel jika belum ada.
+ * API: query(text, params) -> { rows, rowCount }, initDb() -> buat DB & tabel jika belum ada.
  * Placeholder $1, $2, ... dikonversi ke ? untuk mysql2.
  */
 
 const pool = mysql.createPool({
-  host: process.env.MYSQL_HOST || "localhost",
-  port: Number(process.env.MYSQL_PORT) || 3306,
-  user: process.env.MYSQL_USER || "root",
-  password: process.env.MYSQL_PASSWORD || "",
-  database: process.env.MYSQL_DB || "whatsapp_baileys_blast",
+  host: config.dbHost,
+  port: config.dbPort,
+  user: config.dbUser,
+  password: config.dbPassword,
+  database: config.dbName,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,
 });
 
+function formatDbError(error) {
+  if (!error) return "Unknown database error";
+  if (error.code === "ECONNREFUSED") {
+    return `Tidak bisa terhubung ke MySQL di ${config.dbHost}:${config.dbPort}. Pastikan service MySQL sudah berjalan (misal: sudo systemctl start mysql).`;
+  }
+  if (error.code === "ER_ACCESS_DENIED_ERROR") {
+    return `Akses MySQL ditolak untuk user '${config.dbUser}'. Cek MYSQL_USER dan MYSQL_PASSWORD di file .env.`;
+  }
+  return error.message;
+}
+
+async function ensureDatabaseExists() {
+  const safeDbName = String(config.dbName).replace(/[^a-zA-Z0-9_]/g, "");
+  if (!safeDbName) {
+    throw new Error("Nama database (MYSQL_DB) tidak valid.");
+  }
+  const conn = await mysql.createConnection({
+    host: config.dbHost,
+    port: config.dbPort,
+    user: config.dbUser,
+    password: config.dbPassword,
+  });
+  try {
+    await conn.query(
+      `CREATE DATABASE IF NOT EXISTS \`${safeDbName}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+  } finally {
+    await conn.end();
+  }
+}
+
 function mapPlaceholders(text) {
-  // Ganti $1, $2, ... menjadi ? agar kompatibel dengan mysql2
   return String(text || "").replace(/\$\d+/g, "?");
 }
 
@@ -32,7 +62,6 @@ async function query(text, params) {
     if (duration > 1000) {
       console.warn("Slow query (MySQL):", { sql, duration, rows: rows.length });
     }
-    // Samakan bentuk dengan hasil pg: rows + rowCount
     return { rows, rowCount: rows.length };
   } catch (error) {
     console.error("Database query error (MySQL):", { sql, error: error.message });
@@ -41,13 +70,13 @@ async function query(text, params) {
 }
 
 async function getClient() {
-  // Untuk kompatibilitas, kita expose pool langsung.
   return pool;
 }
 
 async function initDb() {
   try {
-    // Tabel api_keys: tenant_id unik, satu key per tenant
+    await ensureDatabaseExists();
+
     await query(
       `
       CREATE TABLE IF NOT EXISTS api_keys (
@@ -60,7 +89,6 @@ async function initDb() {
       `
     );
 
-    // Tabel whitelist: nomor whitelist per tenant
     await query(
       `
       CREATE TABLE IF NOT EXISTS whitelist (
@@ -73,7 +101,6 @@ async function initDb() {
       `
     );
 
-    // Tabel daily_limits: counter harian per tenant per nomor
     await query(
       `
       CREATE TABLE IF NOT EXISTS daily_limits (
@@ -89,7 +116,6 @@ async function initDb() {
       `
     );
 
-    // Tabel auth_creds: kredensial WhatsApp per tenant (gantikan auth_info folder)
     await query(
       `
       CREATE TABLE IF NOT EXISTS auth_creds (
@@ -100,7 +126,6 @@ async function initDb() {
       `
     );
 
-    // Tabel auth_keys: key-key signal (pre-key, session, dll) per tenant
     await query(
       `
       CREATE TABLE IF NOT EXISTS auth_keys (
@@ -114,7 +139,6 @@ async function initDb() {
       `
     );
 
-    // Index tambahan, abaikan error jika sudah ada (MySQL 1061 = duplicate key name)
     const indexStatements = [
       "CREATE INDEX idx_auth_keys_tenant ON auth_keys(tenant_id)",
       "CREATE INDEX idx_api_keys_key ON api_keys(api_key)",
@@ -133,11 +157,8 @@ async function initDb() {
         }
       }
     }
-
-    console.log("MySQL core tables initialized");
   } catch (error) {
-    console.error("Database init error (MySQL):", error.message);
-    throw error;
+    throw new Error(formatDbError(error));
   }
 }
 

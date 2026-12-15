@@ -1,85 +1,17 @@
-const { default: makeWASocket, DisconnectReason } = require("@whiskeysockets/baileys");
+const {
+  default: makeWASocket,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  Browsers,
+} = require("@whiskeysockets/baileys");
 const P = require("pino");
-const http = require("http");
-const { insertIncomingMessage } = require("../db/mysql");
 const { useDatabaseAuthState, clearAuthState } = require("../utils/authStateDb");
 
-const config = require("../../config");
-
 const sessions = new Map();
-
-// Buffer maksimum pesan yang disimpan untuk endpoint N8N (per tenant)
-const N8N_MAX_INBOX = 200;
-
-// Nomor target untuk trigger webhook otomatis ke N8N (format bebas: 08 / 62 / +62)
-const N8N_TARGET_NUMBER = "6281284123425";
-// URL webhook N8N yang akan menerima POST ketika ada pesan baru dari nomor di atas
-const N8N_WEBHOOK_URL = "http://localhost:5678/webhook-test/883e39a3-e4b4-42ae-ad9e-578621446dc3";
 
 function normalizeTenantId(id) {
   const s = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "").trim().toLowerCase();
   return s || "default";
-}
-
-function normalizePhone(input) {
-  const s = String(input || "");
-
-  // Bentuk umum Baileys: "628xxx:device@s.whatsapp.net"
-  // Kita ambil user part sebelum @ lalu buang suffix device setelah ":"
-  const userPart = s.includes("@") ? s.split("@")[0] : s;
-  const withoutDevice = userPart.includes(":") ? userPart.split(":")[0] : userPart;
-
-  const digits = String(withoutDevice || "").replace(/\D/g, "");
-  if (!digits) return "";
-
-  // Indonesia: 08xx -> 62 + 8xx
-  if (digits.startsWith("0")) return "62" + digits.slice(1);
-  if (digits.startsWith("62")) return digits;
-  // Jika user kasih 8xxxxxxxxx tanpa 0/62
-  if (digits.startsWith("8")) return "62" + digits;
-  return digits;
-}
-
-function extractMessageText(message = {}) {
-  if (message.conversation) return String(message.conversation);
-  if (message.extendedTextMessage?.text) return String(message.extendedTextMessage.text);
-  if (message.imageMessage?.caption) return String(message.imageMessage.caption);
-  if (message.videoMessage?.caption) return String(message.videoMessage.caption);
-  if (message.documentMessage?.caption) return String(message.documentMessage.caption);
-  if (message.buttonsResponseMessage?.selectedDisplayText) return String(message.buttonsResponseMessage.selectedDisplayText);
-  if (message.listResponseMessage?.title) return String(message.listResponseMessage.title);
-  if (message.templateButtonReplyMessage?.selectedDisplayText) return String(message.templateButtonReplyMessage.selectedDisplayText);
-  return null;
-}
-
-function postToN8nWebhook(payload) {
-  if (!N8N_WEBHOOK_URL) return;
-  try {
-    const url = new URL(N8N_WEBHOOK_URL);
-    const data = JSON.stringify(payload);
-    const options = {
-      hostname: url.hostname,
-      port: url.port || 80,
-      path: url.pathname + url.search,
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Content-Length": Buffer.byteLength(data),
-      },
-    };
-
-    const req = http.request(options, (res) => {
-      // buang response body, kita tidak butuh
-      res.on("data", () => {});
-    });
-    req.on("error", (err) => {
-      console.error("N8N webhook error:", err.message);
-    });
-    req.write(data);
-    req.end();
-  } catch (e) {
-    console.error("N8N webhook build error:", e.message);
-  }
 }
 
 /** Map Baileys disconnect reason code ke pesan singkat (untuk response status). */
@@ -87,15 +19,17 @@ function disconnectReasonMessage(statusCode) {
   const map = {
     401: "Sudah logout dari HP",
     403: "Akses ditolak",
+    405: "Versi WhatsApp Web tidak cocok / perlu reconnect",
     408: "Koneksi putus / timeout",
     411: "Multi-device belum diaktifkan di HP",
     428: "Koneksi ditutup",
+    429: "Terlalu banyak percobaan koneksi, tunggu sebentar",
     440: "Device diganti (scan di HP lain)",
     500: "Sesi rusak, perlu scan QR lagi",
     503: "Layanan WhatsApp sibuk",
     515: "Perlu restart koneksi",
   };
-  return map[statusCode] || "Koneksi terputus";
+  return map[statusCode] || `Koneksi terputus (kode ${statusCode})`;
 }
 
 /** Alasan putus yang berarti gagal total (logout/timeout/sesi rusak). Jangan clear auth untuk 428 (kadang normal setelah scan). */
@@ -117,10 +51,8 @@ function getState(tenantId) {
       lastDisconnectMessage: null, // pesan untuk user
       chatsMap: new Map(),
       groupsMap: new Map(),
-      n8nInbox: [],
-      n8nDebug: [],
-      n8nStats: { upserts: 0, messages: 0, lastUpsertAt: null },
       connectPromise: null,
+      reconnectTimer: null,
       pendingClearAuthPromise: null, // saat 401: janji clearAuthState selesai sebelum start baru
       pendingCredsSave: null, // janji saveCreds() (pas scan, tunggu selesai sebelum reconnect)
       saveCredsFn: null, // referensi saveCreds() untuk paksa simpan setelah scan (close 428)
@@ -131,6 +63,10 @@ function getState(tenantId) {
 
 async function startWhatsApp(tenantId) {
   const state = getState(tenantId);
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+  }
   state.pendingCredsSave = null;
   if (state.pendingClearAuthPromise) {
     await state.pendingClearAuthPromise;
@@ -147,17 +83,28 @@ async function startWhatsApp(tenantId) {
     state.lastDisconnectMessage = null;
   }
   const { state: authState, saveCreds } = await useDatabaseAuthState(tenantId);
-  const n8nTargetFrom = normalizePhone(N8N_TARGET_NUMBER);
   state.saveCredsFn = saveCreds;
 
-  state.sock = makeWASocket({
+  let version;
+  try {
+    const latest = await fetchLatestBaileysVersion();
+    version = latest.version;
+  } catch (e) {
+    // Fallback ke versi bawaan Baileys jika gagal fetch
+  }
+
+  const sock = makeWASocket({
+    ...(version ? { version } : {}),
+    browser: Browsers.ubuntu("Chrome"),
     logger: P({ level: "silent" }),
     auth: authState,
     printQRInTerminal: false,
     connectTimeoutMs: 60000,
   });
+  state.sock = sock;
 
-  state.sock.ev.on("creds.update", () => {
+  sock.ev.on("creds.update", () => {
+    if (state.sock !== sock) return;
     state.pendingCredsSave = saveCreds();
   });
 
@@ -207,102 +154,22 @@ async function startWhatsApp(tenantId) {
     }
   });
 
-  // Tangkap pesan masuk dari nomor tertentu (untuk n8n automation)
-  state.sock.ev.on("messages.upsert", async ({ messages }) => {
-    try {
-      state.n8nStats.upserts += 1;
-      state.n8nStats.lastUpsertAt = Date.now();
-      for (const msg of messages || []) {
-        if (!msg?.key) continue;
-        state.n8nStats.messages += 1;
-        if (msg.key.fromMe) continue;
-
-        const remoteJid = msg.key.remoteJid;
-        if (!remoteJid || remoteJid === "status@broadcast" || remoteJid.endsWith("@broadcast")) continue;
-
-        // Untuk grup, participant adalah pengirim aslinya. Untuk chat pribadi, remoteJid adalah pengirim.
-        const senderJid = msg.key.participant || remoteJid;
-        const senderPhone = normalizePhone(senderJid);
-
-        // Simpan metadata untuk debug (tanpa konten/binary)
-        state.n8nDebug.push({
-          ts: Date.now(),
-          remoteJid,
-          senderJid,
-          senderPhone,
-          fromMe: !!msg.key.fromMe,
-          msgType: msg.message ? Object.keys(msg.message)[0] : "unknown",
-        });
-        if (state.n8nDebug.length > 50) state.n8nDebug.splice(0, state.n8nDebug.length - 50);
-
-        if (!senderPhone) continue;
-
-        const msgType = msg.message ? Object.keys(msg.message)[0] : "unknown";
-        const text = msg.message ? extractMessageText(msg.message) : null;
-        const tsMs = msg.messageTimestamp ? Number(msg.messageTimestamp) * 1000 : Date.now();
-
-        const item = {
-          id: msg.key.id || null,
-          from: senderPhone,          // nomor pengirim (normalized)
-          senderJid,
-          chatJid: remoteJid,         // JID chat (bisa grup, user, atau @lid)
-          pushName: msg.pushName || null,
-          type: msgType || "unknown",
-          text,
-          timestamp: tsMs,
-        };
-
-        state.n8nInbox.push(item);
-
-        if (state.n8nInbox.length > N8N_MAX_INBOX) {
-          state.n8nInbox.splice(0, state.n8nInbox.length - N8N_MAX_INBOX);
-        }
-
-        // Jika pesan berasal dari nomor target, kirim ke webhook N8N
-        if (n8nTargetFrom && senderPhone === n8nTargetFrom) {
-          postToN8nWebhook({
-            tenantId,
-            from: item.from,
-            senderJid: item.senderJid,
-            chatJid: item.chatJid,
-            pushName: item.pushName,
-            type: item.type,
-            text: item.text,
-            timestamp: item.timestamp,
-          });
-        }
-
-        // Simpan semua pesan masuk ke MySQL
-        if (insertIncomingMessage) {
-          insertIncomingMessage({
-            tenantId,
-            from: item.from,
-            senderJid: item.senderJid,
-            chatJid: item.chatJid,
-            pushName: item.pushName,
-            type: item.type,
-            text: item.text,
-            timestamp: item.timestamp,
-          }).catch((err) => {
-            console.error("MySQL save incoming message error:", err.message);
-          });
-        }
-      }
-    } catch (e) {
-      console.error("messages.upsert handler error:", e.message);
-    }
-  });
-
-  state.sock.ev.on("connection.update", async (update) => {
+  sock.ev.on("connection.update", async (update) => {
+    // Abaikan event dari socket lama yang sudah diganti/ditutup manual
+    if (state.sock !== sock) return;
     const { connection, qr, lastDisconnect } = update;
 
     if (qr) {
       state.currentQR = qr;
+      state.lastDisconnectReason = null;
+      state.lastDisconnectMessage = null;
       state.connectionStatus = "connecting";
     }
 
     if (connection === "close") {
       const reason = lastDisconnect?.error?.output?.statusCode;
+      const errMsg = lastDisconnect?.error?.message || "";
+      console.warn(`[WA:${normalizeTenantId(tenantId)}] connection closed`, { reason, errMsg });
       const isLogout = reason === DisconnectReason.loggedOut;
       const isNormalCloseAfterScan = reason === 428 || reason == null;
       state.lastDisconnectReason = reason ?? null;
@@ -359,7 +226,11 @@ async function startWhatsApp(tenantId) {
           }
         }
         const delayMs = isNormalCloseAfterScan ? 5000 : 2000;
-        setTimeout(() => startWhatsApp(tenantId).catch(console.error), delayMs);
+        if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = setTimeout(() => {
+          state.reconnectTimer = null;
+          startWhatsApp(tenantId).catch(console.error);
+        }, delayMs);
       }
     } else if (connection === "open") {
       state.hadOpenOnce = true;
@@ -444,51 +315,48 @@ async function logout(tenantId) {
   return { ok: true };
 }
 
-function getN8nInbox(tenantId, { consume = false, limit = 50, from } = {}) {
+/**
+ * Hapus sesi auth di DB untuk tenant ini dan mulai ulang koneksi agar QR baru langsung muncul.
+ */
+async function resetSession(tenantId) {
   const state = getState(tenantId);
-  const lim = Number.isFinite(Number(limit)) ? Math.max(1, Math.min(500, Number(limit))) : 50;
-
-  let filtered = state.n8nInbox;
-
-  // Jika user minta filter nomor tertentu (?from=628xxxx atau 08xxx)
-  if (from) {
-    const target = normalizePhone(from);
-    if (target) {
-      filtered = filtered.filter((m) => m.from === target);
-    }
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
   }
-
-  const items = filtered.slice(-lim);
-
-  if (consume && items.length > 0) {
-    const ids = new Set(items.map((m) => m.id).filter(Boolean));
-    if (ids.size > 0) {
-      state.n8nInbox = state.n8nInbox.filter((m) => !m.id || !ids.has(m.id));
-    } else {
-      const lastTs = items[items.length - 1].timestamp;
-      state.n8nInbox = state.n8nInbox.filter((m) => m.timestamp > lastTs);
-    }
+  const oldSock = state.sock;
+  state.sock = null;
+  if (oldSock) {
+    try {
+      oldSock.end(undefined);
+    } catch (e) {}
   }
+  state.currentQR = null;
+  state.connectionStatus = "disconnected";
+  state.hadOpenOnce = false;
+  state.lastDisconnectReason = null;
+  state.lastDisconnectMessage = null;
+  state.connectPromise = null;
 
-  return items;
-}
-
-function getN8nDebug(tenantId) {
-  const state = getState(tenantId);
-  return { stats: state.n8nStats, last: state.n8nDebug.slice(-50) };
+  await clearAuthState(tenantId);
+  await ensureConnection(tenantId);
+  return { ok: true, message: "Sesi lama dihapus. QR baru sedang dibuat." };
 }
 
 function reconnect(tenantId) {
   const state = getState(tenantId);
-  if (!state.sock) {
-    startWhatsApp(tenantId);
-    return { ok: true, message: "Memulai koneksi" };
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
   }
-  try {
-    state.sock.end(undefined);
-  } catch (e) {}
+  const oldSock = state.sock;
   state.sock = null;
   state.connectionStatus = "disconnected";
+  if (oldSock) {
+    try {
+      oldSock.end(undefined);
+    } catch (e) {}
+  }
   startWhatsApp(tenantId);
   return { ok: true, message: "Reconnect dimulai" };
 }
@@ -588,8 +456,7 @@ module.exports = {
   getLastDisconnectMessage,
   getLastDisconnectReason,
   logout,
-  getN8nInbox,
-  getN8nDebug,
+  resetSession,
   reconnect,
   getChatsList,
   getGroupsList,

@@ -1,17 +1,4 @@
-require('dotenv').config();
-const mysql = require("mysql2/promise");
-
-// Pool MySQL terpisah untuk log pesan masuk (opsional; bisa pakai pool utama juga)
-const pool = mysql.createPool({
-  host: process.env.MYSQL_HOST || "localhost",
-  port: Number(process.env.MYSQL_PORT) || 3306,
-  user: process.env.MYSQL_USER || "root",
-  password: process.env.MYSQL_PASSWORD || "",
-  database: process.env.MYSQL_DB || "whatsapp_baileys_blast",
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-});
+const { pool } = require("./index");
 
 let tableReady = false;
 
