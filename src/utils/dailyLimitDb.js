@@ -4,11 +4,11 @@ function getLimits() {
   try {
     const config = require("../../config");
     return {
-      inContacts: config.limitInContactsPerDay || 5,
-      notInContacts: config.limitNotInContactsPerDay || 3,
+      inContacts: config.limitInContactsPerDay || 10,
+      notInContacts: config.limitNotInContactsPerDay || 10,
     };
   } catch {
-    return { inContacts: 5, notInContacts: 3 };
+    return { inContacts: 10, notInContacts: 10 };
   }
 }
 

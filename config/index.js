@@ -7,9 +7,9 @@ module.exports = {
 
   // Anti-block: delay (ms) sebelum kirim ke nomor yang TIDAK di kontak HP
   delayNotInContactsMs: Number(process.env.DELAY_NOT_IN_CONTACTS_MS) || 2000,
-  // Batas harian: ada di kontak HP = 5, tidak ada = 3
-  limitInContactsPerDay: Number(process.env.LIMIT_IN_CONTACTS_PER_DAY) || 5,
-  limitNotInContactsPerDay: Number(process.env.LIMIT_NOT_IN_CONTACTS_PER_DAY) || 3,
+  // Batas harian per nomor: ada di kontak HP = 10, tidak ada = 10
+  limitInContactsPerDay: Number(process.env.LIMIT_IN_CONTACTS_PER_DAY) || 10,
+  limitNotInContactsPerDay: Number(process.env.LIMIT_NOT_IN_CONTACTS_PER_DAY) || 10,
 
   // Database SQLite (path relatif dihitung dari root project)
   dbPath: path.resolve(__dirname, "..", process.env.SQLITE_PATH || "data/whatsapp.sqlite"),

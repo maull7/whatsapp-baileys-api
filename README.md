@@ -84,8 +84,8 @@ Server default: `http://localhost:3000`
 | `BASE_URL` | `http://localhost:3000` | URL dasar (untuk `qrUrl` & log). Buka halaman QR dengan host yang sama persis. |
 | `SQLITE_PATH` | `data/whatsapp.sqlite` | File database SQLite (dibuat otomatis) |
 | `DELAY_NOT_IN_CONTACTS_MS` | `2000` | Delay (ms) ke nomor di luar kontak |
-| `LIMIT_IN_CONTACTS_PER_DAY` | `5` | Batas harian ke nomor di kontak HP |
-| `LIMIT_NOT_IN_CONTACTS_PER_DAY` | `3` | Batas harian ke nomor di luar kontak |
+| `LIMIT_IN_CONTACTS_PER_DAY` | `10` | Batas harian ke nomor di kontak HP |
+| `LIMIT_NOT_IN_CONTACTS_PER_DAY` | `10` | Batas harian ke nomor di luar kontak |
 
 ## Endpoint Ringkas
 

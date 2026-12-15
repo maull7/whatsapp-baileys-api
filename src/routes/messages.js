@@ -30,6 +30,11 @@ function getUploadedFile(req) {
  */
 async function sendWithGuard(req, res, number, content, successMessage, failMessage) {
   const jid = toJid(number);
+  // Nomor yang tidak terdaftar di WhatsApp: tolak dengan 404 (klien menampilkan "Nomor tidak ditemukan").
+  if (!jid.endsWith("@g.us")) {
+    const [found] = (await req.sock.onWhatsApp(jid)) || [];
+    if (!found?.exists) return error(res, "Nomor tidak terdaftar di WhatsApp", 404);
+  }
   const guard = await beforeSend(jid, req.tenantId);
   if (!guard.ok) return error(res, guard.message, 429);
 
@@ -40,7 +45,7 @@ async function sendWithGuard(req, res, number, content, successMessage, failMess
 
 router.post("/send-message", requireSocket, async (req, res) => {
   try {
-    const { number, message } = req.body;
+    const { number, message } = req.body || {};
     if (!number || message == null) return error(res, "number dan message wajib", 400);
     return await sendWithGuard(req, res, number, { text: String(message) }, "Pesan terkirim");
   } catch (err) {
