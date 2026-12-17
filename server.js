@@ -75,7 +75,11 @@ let server;
 
 db.initDb()
   .then(() => {
-    server = app.listen(config.port, () => {
+    server = app.listen(config.port, process.env.WA_BIND_HOST || undefined, () => {
+      if (process.env.WA_REPLY_URL && process.env.WA_REPLY_TOKEN) {
+        require("./src/services/whatsapp").ensureConnection(process.env.WA_REPLY_TENANT || "default")
+          .catch(() => console.warn("Koneksi WhatsApp untuk respon belum siap"));
+      }
       console.log("WhatsApp Baileys API berjalan:");
       console.log(`  Server  : ${config.baseUrl}`);
       console.log(`  Health  : ${config.baseUrl}/health`);

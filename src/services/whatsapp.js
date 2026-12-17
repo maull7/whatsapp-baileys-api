@@ -102,6 +102,7 @@ async function startWhatsApp(tenantId) {
     connectTimeoutMs: 60000,
   });
   state.sock = sock;
+  require("./resultReplies").listenForReplies(sock, normalizeTenantId(tenantId));
 
   sock.ev.on("creds.update", () => {
     if (state.sock !== sock) return;

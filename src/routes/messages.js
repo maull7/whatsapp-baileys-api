@@ -38,9 +38,9 @@ async function sendWithGuard(req, res, number, content, successMessage, failMess
   const guard = await beforeSend(jid, req.tenantId);
   if (!guard.ok) return error(res, guard.message, 429);
 
-  await req.sock.sendMessage(jid, content);
+  const sent = await req.sock.sendMessage(jid, content);
   await incrementCounter(jid, req.tenantId);
-  return success(res, null, successMessage);
+  return success(res, { messageId: sent?.key?.id }, successMessage);
 }
 
 router.post("/send-message", requireSocket, async (req, res) => {
