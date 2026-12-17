@@ -5,6 +5,7 @@ const { success, error, toJid } = require("../utils/response");
 const { beforeSend } = require("../utils/sendGuard");
 const { incrementCounter } = require("../utils/dailyLimitDb");
 
+const { rememberPoll } = require("../services/resultPolls");
 const router = express.Router();
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
 
@@ -40,6 +41,7 @@ async function sendWithGuard(req, res, number, content, successMessage, failMess
 
   const sent = await req.sock.sendMessage(jid, content);
   await incrementCounter(jid, req.tenantId);
+  if (content.poll) await rememberPoll(req.tenantId, jid, sent, content.poll.values);
   return success(res, { messageId: sent?.key?.id }, successMessage);
 }
 
@@ -51,6 +53,22 @@ router.post("/send-message", requireSocket, async (req, res) => {
   } catch (err) {
     console.error(err);
     return error(res, err.message || "Gagal kirim pesan", 500);
+  }
+});
+
+router.post("/send-poll", requireSocket, async (req, res) => {
+  const { number, question, options } = req.body || {};
+  if (!/^[0-9]{7,15}$/.test(String(number)) || typeof question !== "string" || !question.trim()
+      || !Array.isArray(options) || options.length < 2 || options.length > 12
+      || options.some(value => typeof value !== "string" || !value.trim()) || new Set(options).size !== options.length) {
+    return error(res, "Nomor, pertanyaan, atau pilihan polling tidak valid", 400);
+  }
+  try {
+    return await sendWithGuard(req, res, number, {
+      poll: { name: question, values: options, selectableCount: 0 },
+    }, "Polling terkirim");
+  } catch {
+    return error(res, "Gagal mengirim polling", 500);
   }
 });
 

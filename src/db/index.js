@@ -96,6 +96,15 @@ async function initDb() {
       UNIQUE (tenant_id, \`key\`)
     );
 
+    CREATE TABLE IF NOT EXISTS result_polls (
+      tenant_id TEXT NOT NULL,
+      poll_id TEXT NOT NULL,
+      jid TEXT NOT NULL,
+      secret BLOB NOT NULL,
+      options TEXT NOT NULL,
+      PRIMARY KEY (tenant_id, poll_id)
+    );
+
     CREATE TABLE IF NOT EXISTS incoming_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       tenant_id TEXT NOT NULL,

@@ -1,20 +1,27 @@
 const { normalizeMessageContent } = require("@whiskeysockets/baileys");
 
+const { readVote } = require("./resultPolls");
+
 async function forwardReply(sock, msg, env = process.env, post = fetch) {
   const { WA_REPLY_URL: url, WA_REPLY_TOKEN: token } = env;
   const { remoteJid: jid, remoteJidAlt: alt, id, fromMe } = msg.key || {};
   if (!url || !token || fromMe || !id || !/@(s\.whatsapp\.net|lid)$/.test(jid)) return;
 
-  const content = normalizeMessageContent(msg.message)?.extendedTextMessage;
+  const message = normalizeMessageContent(msg.message);
+  const content = message?.extendedTextMessage;
   const context = content?.contextInfo;
-  if (!context?.stanzaId || !content.text?.trim()) return;
-
-  let pn = [jid, alt].find(value => value?.endsWith("@s.whatsapp.net"));
-  if (!pn) pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
-  const phone = pn?.match(/^(\d+)(?::\d+)?@s\.whatsapp\.net$/)?.[1];
-  if (!phone) return;
-
-  const metadata = { id, phone, quoted_id: context.stanzaId, timestamp: Number(msg.messageTimestamp) };
+  let metadata;
+  if (message?.pollUpdateMessage) {
+    metadata = await readVote(sock, env.WA_REPLY_TENANT || "default", msg.key, message.pollUpdateMessage, msg.messageTimestamp);
+    if (!metadata) return;
+  } else {
+    if (!context?.stanzaId || !content.text?.trim()) return;
+    let pn = [jid, alt].find(value => value?.endsWith("@s.whatsapp.net"));
+    if (!pn) pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
+    const phone = pn?.match(/^(\d+)(?::\d+)?@s\.whatsapp\.net$/)?.[1];
+    if (!phone) return;
+    metadata = { id, phone, quoted_id: context.stanzaId, timestamp: Number(msg.messageTimestamp) };
+  }
   const send = (fields) => post(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
@@ -24,6 +31,12 @@ async function forwardReply(sock, msg, env = process.env, post = fetch) {
   // Verifikasi ID pesan dan nomor sebelum meneruskan teks, apa pun kalimat template.
   for (const delay of [0, 2000, 10000, 60000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (metadata.poll_id) {
+      const result = await send({});
+      if (result?.ok) return;
+      if (result && result.status < 500 && ![409, 429].includes(result.status)) break;
+      continue;
+    }
     const check = await send({ check_only: true });
     if (check?.status === 403 || (check?.status === 409 && delay >= 2000)) return;
     const response = check?.ok ? await send({ text: content.text }) : check;
