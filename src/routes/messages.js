@@ -65,7 +65,7 @@ router.post("/send-poll", requireSocket, async (req, res) => {
   }
   try {
     return await sendWithGuard(req, res, number, {
-      poll: { name: question, values: options, selectableCount: 0 },
+      poll: { name: question, values: options, selectableCount: 1 },
     }, "Polling terkirim");
   } catch {
     return error(res, "Gagal mengirim polling", 500);
