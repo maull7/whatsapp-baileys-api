@@ -230,7 +230,8 @@ async function startWhatsApp(tenantId) {
         if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(() => {
           state.reconnectTimer = null;
-          startWhatsApp(tenantId).catch(console.error);
+          // Lewat ensureConnection supaya tidak membuka dua koneksi sekaligus (error 440 conflict).
+          ensureConnection(tenantId).catch(console.error);
         }, delayMs);
       }
     } else if (connection === "open") {
