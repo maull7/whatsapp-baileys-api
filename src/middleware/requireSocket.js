@@ -1,6 +1,8 @@
 const {
   getSocket,
   getConnectionStatus,
+  getConnectionCode,
+  getStatusMessage,
   ensureConnection,
 } = require("../services/whatsapp");
 
@@ -34,9 +36,11 @@ async function requireSocket(req, res, next) {
   sock = getSocket(tid);
   status = getConnectionStatus(tid);
   if (!isSocketReady(sock, status)) {
+    const code = getConnectionCode(tid) === "blocked" ? "blocked" : "disconnected";
     return res.status(503).json({
       status: false,
-      message: "WhatsApp belum terhubung. Pastikan pakai API key yang sama dengan saat scan QR.",
+      code,
+      message: code === "blocked" ? getStatusMessage(tid) : "WhatsApp belum terhubung. Scan QR dulu.",
       debug: {
         tenantId: tid,
         connectionStatus: status,

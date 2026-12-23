@@ -3,6 +3,8 @@ const multer = require("multer");
 const { requireSocket } = require("../middleware/requireSocket");
 const { success, error, toJid } = require("../utils/response");
 const { beforeSend } = require("../utils/sendGuard");
+const { RESTRICTED_MESSAGE } = require("../services/whatsapp");
+const { sendConfirmed } = require("../utils/sendConfirmed");
 const { incrementCounter } = require("../utils/dailyLimitDb");
 
 const { rememberPoll } = require("../services/resultPolls");
@@ -39,7 +41,9 @@ async function sendWithGuard(req, res, number, content, successMessage, failMess
   const guard = await beforeSend(jid, req.tenantId);
   if (!guard.ok) return error(res, guard.message, 429);
 
-  const sent = await req.sock.sendMessage(jid, content);
+  const { sent, errorCode } = await sendConfirmed(req.sock, jid, content);
+  // 463 = WhatsApp menolak karena nomor pengirim dibatasi. Sengaja 403, bukan 5xx: mengulang memperberat pembatasan.
+  if (errorCode === "463") return error(res, RESTRICTED_MESSAGE, 403, "restricted");
   await incrementCounter(jid, req.tenantId);
   if (content.poll) await rememberPoll(req.tenantId, jid, sent, content.poll.values);
   return success(res, { messageId: sent?.key?.id }, successMessage);

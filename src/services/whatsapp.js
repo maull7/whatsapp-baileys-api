@@ -14,11 +14,14 @@ function normalizeTenantId(id) {
   return s || "default";
 }
 
+const BLOCKED_MESSAGE = "Nomor WhatsApp pengirim diblokir oleh WhatsApp. Cek WhatsApp di HP pengirim.";
+const RESTRICTED_MESSAGE = "Nomor WhatsApp pengirim sedang dibatasi oleh WhatsApp dan belum bisa memulai chat baru.";
+
 /** Map Baileys disconnect reason code ke pesan singkat (untuk response status). */
 function disconnectReasonMessage(statusCode) {
   const map = {
     401: "Sudah logout dari HP",
-    403: "Akses ditolak",
+    403: BLOCKED_MESSAGE,
     405: "Versi WhatsApp Web tidak cocok / perlu reconnect",
     408: "Koneksi putus / timeout",
     411: "Multi-device belum diaktifkan di HP",
@@ -47,6 +50,8 @@ function getState(tenantId) {
       currentQR: null,
       connectionStatus: "disconnected",
       hadOpenOnce: false, // true setelah connection === "open" (auth aman disimpan)
+      blocked: false, // WhatsApp menolak nomor ini (403); bertahan sampai berhasil terhubung lagi
+      restriction: null, // pembatasan sementara dari WhatsApp: { until: Date | undefined }
       lastDisconnectReason: null, // kode atau null
       lastDisconnectMessage: null, // pesan untuk user
       chatsMap: new Map(),
@@ -158,7 +163,12 @@ async function startWhatsApp(tenantId) {
   sock.ev.on("connection.update", async (update) => {
     // Abaikan event dari socket lama yang sudah diganti/ditutup manual
     if (state.sock !== sock) return;
-    const { connection, qr, lastDisconnect } = update;
+    const { connection, qr, lastDisconnect, reachoutTimeLock } = update;
+
+    if (reachoutTimeLock) {
+      state.restriction = reachoutTimeLock.isActive ? { until: reachoutTimeLock.timeEnforcementEnds } : null;
+      if (state.restriction) console.warn(`[WA:${normalizeTenantId(tenantId)}] nomor dibatasi WhatsApp`, state.restriction);
+    }
 
     if (qr) {
       state.currentQR = qr;
@@ -173,6 +183,7 @@ async function startWhatsApp(tenantId) {
       console.warn(`[WA:${normalizeTenantId(tenantId)}] connection closed`, { reason, errMsg });
       const isLogout = reason === DisconnectReason.loggedOut;
       const isNormalCloseAfterScan = reason === 428 || reason == null;
+      if (reason === DisconnectReason.forbidden) state.blocked = true;
       state.lastDisconnectReason = reason ?? null;
       state.lastDisconnectMessage = reason != null ? disconnectReasonMessage(reason) : null;
       state.currentQR = null;
@@ -240,6 +251,9 @@ async function startWhatsApp(tenantId) {
       state.lastDisconnectMessage = null;
       state.currentQR = null;
       state.connectionStatus = "open";
+      state.blocked = false;
+      // Hasilnya datang lewat connection.update (reachoutTimeLock).
+      sock.fetchAccountReachoutTimelock().catch(() => console.warn("Status pembatasan WhatsApp belum bisa dicek"));
     }
   });
 
@@ -269,10 +283,21 @@ function getConnectionStatus(tenantId) {
   return getState(tenantId).connectionStatus;
 }
 
+/** Kondisi nomor pengirim: "connected" | "restricted" | "blocked" | "disconnected". */
+function getConnectionCode(tenantId) {
+  const state = getState(tenantId);
+  if (state.blocked) return "blocked";
+  if (state.connectionStatus !== "open") return "disconnected";
+  const { restriction } = state;
+  return restriction && (!restriction.until || restriction.until > new Date()) ? "restricted" : "connected";
+}
+
 /** Pesan singkat untuk user (sudah terhubung / perlu scan QR / terputus + alasannya). */
 function getStatusMessage(tenantId) {
   const state = getState(tenantId);
   const status = state.connectionStatus;
+  if (state.blocked) return BLOCKED_MESSAGE;
+  if (getConnectionCode(tenantId) === "restricted") return RESTRICTED_MESSAGE;
   if (status === "open" && (state.sock?.ws?.isOpen || state.sock?.user)) {
     return "Terhubung. WhatsApp siap dipakai.";
   }
@@ -309,6 +334,8 @@ async function logout(tenantId) {
   state.sock = null;
   state.currentQR = null;
   state.connectionStatus = "disconnected";
+  state.blocked = false;
+  state.restriction = null;
 
   // Jangan auto-reconnect terus-menerus; biarkan user trigger lewat /status atau /qr
   // Kalau tetap ingin auto-start, bisa diaktifkan lagi nanti.
@@ -335,6 +362,8 @@ async function resetSession(tenantId) {
   }
   state.currentQR = null;
   state.connectionStatus = "disconnected";
+  state.blocked = false;
+  state.restriction = null;
   state.hadOpenOnce = false;
   state.lastDisconnectReason = null;
   state.lastDisconnectMessage = null;
@@ -454,6 +483,8 @@ module.exports = {
   getSocket,
   getQR,
   getConnectionStatus,
+  getConnectionCode,
+  RESTRICTED_MESSAGE,
   getStatusMessage,
   getLastDisconnectMessage,
   getLastDisconnectReason,

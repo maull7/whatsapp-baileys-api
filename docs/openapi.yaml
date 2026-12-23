@@ -164,8 +164,10 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
         '400':
           description: number atau message kosong
+        '403':
+          description: "`code: restricted` = nomor pengirim dibatasi WhatsApp, jangan diulang"
         '503':
-          description: WhatsApp belum terhubung (scan QR dulu)
+          description: "`code: disconnected` = belum terhubung (scan QR dulu); `code: blocked` = nomor pengirim diblokir WhatsApp"
 
   /api/send-image:
     post:
@@ -195,8 +197,10 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
         '400':
           description: number atau image/file kosong
+        '403':
+          description: "`code: restricted` = nomor pengirim dibatasi WhatsApp, jangan diulang"
         '503':
-          description: WhatsApp belum terhubung
+          description: "`code: disconnected` = belum terhubung (scan QR dulu); `code: blocked` = nomor pengirim diblokir WhatsApp"
 
   /api/send-document:
     post:
@@ -227,8 +231,10 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
         '400':
           description: number atau document/file kosong
+        '403':
+          description: "`code: restricted` = nomor pengirim dibatasi WhatsApp, jangan diulang"
         '503':
-          description: WhatsApp belum terhubung
+          description: "`code: disconnected` = belum terhubung (scan QR dulu); `code: blocked` = nomor pengirim diblokir WhatsApp"
 
   /api/send-audio:
     post:
@@ -258,8 +264,10 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
         '400':
           description: number atau audio/file kosong
+        '403':
+          description: "`code: restricted` = nomor pengirim dibatasi WhatsApp, jangan diulang"
         '503':
-          description: WhatsApp belum terhubung
+          description: "`code: disconnected` = belum terhubung (scan QR dulu); `code: blocked` = nomor pengirim diblokir WhatsApp"
 
   /api/send-video:
     post:
@@ -290,8 +298,10 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
         '400':
           description: number atau video/file kosong
+        '403':
+          description: "`code: restricted` = nomor pengirim dibatasi WhatsApp, jangan diulang"
         '503':
-          description: WhatsApp belum terhubung
+          description: "`code: disconnected` = belum terhubung (scan QR dulu); `code: blocked` = nomor pengirim diblokir WhatsApp"
 
 components:
   schemas:

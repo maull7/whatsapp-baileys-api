@@ -4,6 +4,7 @@ const {
   getSocket,
   getQR,
   getConnectionStatus,
+  getConnectionCode,
   getStatusMessage,
   getLastDisconnectMessage,
   getLastDisconnectReason,
@@ -37,6 +38,7 @@ router.get("/status", async (req, res) => {
   const message = getStatusMessage(tid);
   const data = {
     tenantId: tid,
+    code: getConnectionCode(tid),
     connected,
     status: connected ? "open" : status,
     message,

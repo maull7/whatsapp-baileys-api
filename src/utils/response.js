@@ -2,8 +2,8 @@ function success(res, data = null, message = "OK") {
   return res.status(200).json({ status: true, message, data });
 }
 
-function error(res, message = "Error", code = 400) {
-  return res.status(code).json({ status: false, message });
+function error(res, message = "Error", code = 400, reason = undefined) {
+  return res.status(code).json({ status: false, code: reason, message });
 }
 
 function toJid(number) {
