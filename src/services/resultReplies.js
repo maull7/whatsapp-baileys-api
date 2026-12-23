@@ -10,17 +10,20 @@ async function forwardReply(sock, msg, env = process.env, post = fetch) {
   const message = normalizeMessageContent(msg.message);
   const content = message?.extendedTextMessage;
   const context = content?.contextInfo;
+  // Pesan biasa (tanpa fitur Balas) ada di conversation atau extendedTextMessage tanpa stanzaId.
+  const text = content?.text || message?.conversation;
   let metadata;
   if (message?.pollUpdateMessage) {
     metadata = await readVote(sock, env.WA_REPLY_TENANT || "default", msg.key, message.pollUpdateMessage, msg.messageTimestamp);
     if (!metadata) return;
   } else {
-    if (!context?.stanzaId || !content.text?.trim()) return;
+    if (!text?.trim()) return;
     let pn = [jid, alt].find(value => value?.endsWith("@s.whatsapp.net"));
     if (!pn) pn = await sock.signalRepository.lidMapping.getPNForLID(jid);
     const phone = pn?.match(/^(\d+)(?::\d+)?@s\.whatsapp\.net$/)?.[1];
     if (!phone) return;
-    metadata = { id, phone, quoted_id: context.stanzaId, timestamp: Number(msg.messageTimestamp) };
+    metadata = { id, phone, timestamp: Number(msg.messageTimestamp) };
+    if (context?.stanzaId) metadata.quoted_id = context.stanzaId;
   }
   const send = (fields) => post(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
@@ -29,6 +32,7 @@ async function forwardReply(sock, msg, env = process.env, post = fetch) {
   }).catch(() => null);
 
   // Verifikasi ID pesan dan nomor sebelum meneruskan teks, apa pun kalimat template.
+  // Laravel menjawab 403 untuk nomor yang belum pernah di-chat admin, jadi isi pesannya tidak ikut terkirim.
   for (const delay of [0, 2000, 10000, 60000]) {
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     if (metadata.poll_id) {
@@ -39,7 +43,7 @@ async function forwardReply(sock, msg, env = process.env, post = fetch) {
     }
     const check = await send({ check_only: true });
     if (check?.status === 403 || (check?.status === 409 && delay >= 2000)) return;
-    const response = check?.ok ? await send({ text: content.text }) : check;
+    const response = check?.ok ? await send({ text }) : check;
     if (response?.ok) return;
     if (response && response.status < 500 && ![409, 429].includes(response.status)) break;
   }
